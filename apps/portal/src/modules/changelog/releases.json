@@ -1,16 +1,27 @@
 {
-  "next": [
+  "next": [],
+  "releases": [
     {
-      "name": "Fixed",
-      "items": [
+      "version": "v0.1.0-rc.15",
+      "platforms": [
+        "desktop"
+      ],
+      "hash": "8ff2ec5933d6674908e5f4cc43078a73f6f99a07",
+      "date": "2027-01-02",
+      "title": "Start flexdeck on Linux again",
+      "blurb": "",
+      "groups": [
         {
-          "area": "DESKTOP",
-          "text": "Flexdeck starts on Linux again; it now keeps its data and logs in your home folder instead of crashing beside the installed app."
+          "name": "Fixed",
+          "items": [
+            {
+              "area": "DESKTOP",
+              "text": "Flexdeck starts on Linux again; it now keeps its data and logs in your home folder instead of crashing beside the installed app."
+            }
+          ]
         }
       ]
-    }
-  ],
-  "releases": [
+    },
     {
       "version": "v0.1.0-rc.14",
       "platforms": [

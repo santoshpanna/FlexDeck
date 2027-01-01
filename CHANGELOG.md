@@ -2,7 +2,9 @@
 
 Generated from commit history by `pnpm changelog`. Do not edit by hand.
 
-## Next
+## v0.1.0-rc.15 — 2027-01-02
+
+**Start flexdeck on Linux again**
 
 ### Fixed
 
