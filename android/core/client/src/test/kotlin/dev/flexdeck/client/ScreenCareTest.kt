@@ -36,4 +36,23 @@ class ScreenCareTest {
         assertEquals(ScreenCare(shift = true, dim = true, dimFrom = 1320, dimTo = 420, dimLevel = 10), care)
         assertEquals(ScreenCare(), ScreenCare.read(null))
     }
+
+    @Test
+    fun `screensaver settings read with defaults and clamps`() {
+        val care = ScreenCare.read(Json.parseToJsonElement("""{"saverAfter":9999,"saverStyle":"mark","saverLevel":300,"saverWhenLost":true}""") as JsonObject)
+        assertEquals(240, care.saverAfter)
+        assertEquals(ScreenCare.STYLE_MARK, care.saverStyle)
+        assertEquals(100, care.saverLevel)
+        assertTrue(care.saverWhenLost)
+        val unknown = ScreenCare.read(Json.parseToJsonElement("""{"saverStyle":"sparkles"}""") as JsonObject)
+        assertEquals(ScreenCare.STYLE_CLOCK, unknown.saverStyle)
+        assertEquals(5, unknown.saverLevel)
+    }
+
+    @Test
+    fun `it writes only what differs from the defaults and reads back the same`() {
+        assertEquals(JsonObject(emptyMap()), ScreenCare().toJson())
+        val care = ScreenCare(shift = true, dim = true, dimFrom = 1320, dimTo = 420, dimLevel = 20, saverAfter = 5, saverStyle = ScreenCare.STYLE_DRIFT, saverLevel = 8, saverWhenLost = true)
+        assertEquals(care, ScreenCare.read(care.toJson()))
+    }
 }

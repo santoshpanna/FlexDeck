@@ -460,7 +460,13 @@ export interface ScreenCare {
   dimFrom?: number;
   dimTo?: number;
   dimLevel?: number;
+  saverAfter?: number;
+  saverStyle?: SaverStyle;
+  saverLevel?: number;
+  saverWhenLost?: boolean;
 }
+
+export type SaverStyle = "clock" | "mark" | "drift";
 
 /** A widget's cells on one orientation's grid. Zero fields are omitted on the wire. */
 export interface WirePlacement {

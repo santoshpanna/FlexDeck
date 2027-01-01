@@ -371,7 +371,7 @@ export function setScreenCare(config: WireConfig, pageId: string, care: ScreenCa
   const profiles = (config.profiles ?? []).map((profile) => {
     if (!(profile.pages ?? []).some((page) => page.id === pageId)) return profile;
     changed = true;
-    const cleaned = Object.fromEntries(Object.entries(care).filter(([, v]) => v !== undefined && v !== false && v !== 0)) as ScreenCare;
+    const cleaned = Object.fromEntries(Object.entries(care).filter(([, v]) => v !== undefined && v !== false && v !== 0 && v !== "")) as ScreenCare;
     const next = { ...profile };
     if (Object.keys(cleaned).length > 0) next.screen = cleaned;
     else delete next.screen;

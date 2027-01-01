@@ -367,6 +367,16 @@ class AgentClient(
         open.send(payload)
     }
 
+    fun sendScreenCare(care: dev.flexdeck.client.ScreenCare): Boolean {
+        val payload = buildJsonObject {
+            putJsonObject("screen") {
+                put("screen", care.toJson())
+            }
+        }.toString()
+        val open = socket ?: return false
+        return open.send(payload)
+    }
+
     /**
      * Drop the connection, without reporting it as a dropped connection.
      *

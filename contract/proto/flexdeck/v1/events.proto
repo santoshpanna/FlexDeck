@@ -61,7 +61,12 @@ message ClientMessage {
     PressEvent press = 2;
     ValueEvent value = 3;
     PageShown page = 4;
+    ScreenCareEdit screen = 5;
   }
+}
+
+message ScreenCareEdit {
+  ScreenCare screen = 1;
 }
 
 // Sent once, in reply to a valid ClientHello.

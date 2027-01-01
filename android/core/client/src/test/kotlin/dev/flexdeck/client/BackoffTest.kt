@@ -94,4 +94,13 @@ class BackoffTest {
         assertEquals(0, backoff.attempts())
         assertEquals(500L, backoff.capMillis())
     }
+
+    @Test
+    fun `a lower ceiling caps the wait without changing the default`() {
+        val backoff = Backoff(random = { 1.0 })
+        repeat(20) { backoff.nextDelayMillis() }
+        assertEquals(10_000L, backoff.capMillis(10_000))
+        assertEquals(10_000L, backoff.nextDelayMillis(10_000))
+        assertEquals(120_000L, backoff.capMillis())
+    }
 }

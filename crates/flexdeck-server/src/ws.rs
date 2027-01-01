@@ -43,8 +43,8 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::response::Response;
 use flexdeck_protocol::{
-    client_message, server_message, ClientHello, ClientMessage, ErrorEvent, ServerMessage,
-    StateEvent,
+    client_message, server_message, ClientHello, ClientMessage, ErrorEvent, ScreenCare,
+    ServerMessage, StateEvent,
 };
 use flexdeck_store::Device;
 use futures_util::stream::SplitSink;
@@ -211,6 +211,57 @@ fn decode_frame(text: &str) -> Option<client_message::Kind> {
     serde_json::from_str::<ClientMessage>(text).ok()?.kind
 }
 
+const SAVER_STYLES: [&str; 3] = ["clock", "mark", "drift"];
+const SAVER_AFTER_MAX: u32 = 240;
+const LAST_MINUTE: u32 = 1439;
+
+fn tidy_screen(mut screen: ScreenCare) -> ScreenCare {
+    screen.dim_from = screen.dim_from.min(LAST_MINUTE);
+    screen.dim_to = screen.dim_to.min(LAST_MINUTE);
+    screen.dim_level = screen.dim_level.min(100);
+    screen.saver_level = screen.saver_level.min(100);
+    screen.saver_after = screen.saver_after.min(SAVER_AFTER_MAX);
+    if !SAVER_STYLES.contains(&screen.saver_style.as_str()) {
+        screen.saver_style.clear();
+    }
+    screen
+}
+
+fn set_screen(document: &mut serde_json::Value, screen: &ScreenCare) -> Result<bool, String> {
+    let profile = document
+        .get_mut("profiles")
+        .and_then(|profiles| profiles.get_mut(0))
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or("there is no profile to change")?;
+    let value = serde_json::to_value(screen).map_err(|error| error.to_string())?;
+    let before = profile.get("screen").cloned();
+    if value.as_object().is_some_and(serde_json::Map::is_empty) {
+        profile.remove("screen");
+    } else {
+        profile.insert("screen".to_string(), value);
+    }
+    Ok(profile.get("screen") != before.as_ref())
+}
+
+fn edit_screen(agent: &Agent, screen: ScreenCare) -> Result<(), String> {
+    let screen = tidy_screen(screen);
+    let (rev, json) = agent
+        .config()
+        .map_err(|error| error.to_string())?
+        .ok_or("there is no configuration to change")?;
+    let mut document: serde_json::Value =
+        serde_json::from_str(&json).map_err(|error| error.to_string())?;
+    if !set_screen(&mut document, &screen)? {
+        return Ok(());
+    }
+    agent
+        .edit_config(Some(rev), |document| {
+            set_screen(document, &screen).map(|_| ())
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 async fn send_message(sender: &mut SplitSink<WebSocket, Message>, message: &ServerMessage) -> bool {
     let Ok(text) = encode(message) else {
         return false;
@@ -261,10 +312,9 @@ async fn await_hello(socket: &mut WebSocket) -> Result<ClientHello, String> {
                     Some(
                         client_message::Kind::Press(_)
                         | client_message::Kind::Value(_)
-                        | client_message::Kind::Page(_),
-                    ) => {
-                        Err("the first frame must be a hello, not a press".to_string())
-                    }
+                        | client_message::Kind::Page(_)
+                        | client_message::Kind::Screen(_),
+                    ) => Err("the first frame must be a hello, not a press".to_string()),
                     None => Err("the first frame carried no message".to_string()),
                 };
             }
@@ -480,6 +530,17 @@ async fn connection(agent: Arc<Agent>, mut socket: WebSocket) {
                             // Never awaited: the slider's worker runs it, and
                             // this socket goes straight back to listening.
                             agent.behavior().slide(&value.widget_id, value.value);
+                            continue;
+                        }
+                        if let Some(client_message::Kind::Screen(edit)) = &decoded {
+                            let agent = Arc::clone(&agent);
+                            let screen = edit.screen.clone().unwrap_or_default();
+                            let edited = tokio::task::spawn_blocking(move || edit_screen(&agent, screen)).await;
+                            match edited {
+                                Ok(Err(error)) => tracing::warn!(%error, "a tablet's screen care edit was not applied"),
+                                Err(error) => tracing::warn!(%error, "a tablet's screen care edit failed"),
+                                Ok(Ok(())) => {}
+                            }
                             continue;
                         }
                         if let Some(client_message::Kind::Press(press)) = decoded {
@@ -722,6 +783,87 @@ mod tests {
         };
         assert_eq!(shown.page_id, "stream");
         assert!(shown.initial);
+    }
+
+    #[test]
+    fn a_screen_frame_decodes() {
+        let decoded = decode_frame(
+            r#"{"screen":{"screen":{"saverAfter":5,"saverStyle":"mark","saverWhenLost":true}}}"#,
+        );
+
+        let Some(client_message::Kind::Screen(edit)) = decoded else {
+            panic!("expected a screen edit");
+        };
+        let screen = edit.screen.expect("carries a screen");
+        assert_eq!(screen.saver_after, 5);
+        assert_eq!(screen.saver_style, "mark");
+        assert!(screen.saver_when_lost);
+    }
+
+    #[test]
+    fn a_screen_edit_is_clamped_into_range() {
+        let tidy = tidy_screen(ScreenCare {
+            dim_from: 5000,
+            dim_to: 2000,
+            dim_level: 400,
+            saver_after: 100_000,
+            saver_style: "rm -rf".to_string(),
+            saver_level: 101,
+            ..ScreenCare::default()
+        });
+
+        assert_eq!(tidy.dim_from, LAST_MINUTE);
+        assert_eq!(tidy.dim_to, LAST_MINUTE);
+        assert_eq!(tidy.dim_level, 100);
+        assert_eq!(tidy.saver_after, SAVER_AFTER_MAX);
+        assert_eq!(tidy.saver_style, "");
+        assert_eq!(tidy.saver_level, 100);
+    }
+
+    #[test]
+    fn a_screen_edit_changes_only_the_first_profiles_screen() {
+        let mut document = serde_json::json!({
+            "profiles": [
+                {"id": "a", "name": "A", "screen": {"dim": true}},
+                {"id": "b", "name": "B", "screen": {"shift": true}}
+            ]
+        });
+        let screen = ScreenCare {
+            saver_after: 5,
+            saver_style: "drift".to_string(),
+            ..ScreenCare::default()
+        };
+
+        assert!(set_screen(&mut document, &screen).expect("applies"));
+        assert_eq!(
+            document["profiles"][0]["screen"],
+            serde_json::json!({"saverAfter": 5, "saverStyle": "drift"})
+        );
+        assert_eq!(document["profiles"][0]["name"], "A");
+        assert_eq!(
+            document["profiles"][1]["screen"],
+            serde_json::json!({"shift": true})
+        );
+
+        assert!(
+            !set_screen(&mut document, &screen).expect("applies"),
+            "the same edit twice changes nothing"
+        );
+    }
+
+    #[test]
+    fn an_empty_screen_edit_removes_the_screen() {
+        let mut document = serde_json::json!({"profiles": [{"id": "a", "screen": {"dim": true}}]});
+
+        assert!(set_screen(&mut document, &ScreenCare::default()).expect("applies"));
+        assert!(document["profiles"][0].get("screen").is_none());
+    }
+
+    #[test]
+    fn a_screen_edit_without_a_profile_is_refused() {
+        let mut document = serde_json::json!({"profiles": []});
+
+        assert!(set_screen(&mut document, &ScreenCare::default()).is_err());
     }
 
     #[test]
@@ -1046,6 +1188,43 @@ mod socket {
 
         assert_eq!(patch.rev, 2);
         assert!(patch.patch.starts_with('['), "a JSON Patch is an array");
+    }
+
+    #[tokio::test]
+    async fn a_tablet_changes_its_screen_care_and_hears_it_back() {
+        let store = ConfigStore::open_in_memory().expect("store opens");
+        store
+            .commit(r#"{"schema":6,"rev":1,"profiles":[{"id":"p","name":"Deck","pages":[]}]}"#)
+            .expect("commits");
+        let identity = Identity::generate(vec!["localhost".to_string()]).expect("identity");
+        let agent = Arc::new(Agent::new(store, identity, "127.0.0.1".to_string(), 7878));
+        agent
+            .add_device("tab1", "Kitchen tablet", &hash_token("good-token"))
+            .expect("device added");
+        let url = serve(Arc::clone(&agent)).await;
+
+        let mut socket = connect(&url).await;
+        say(&mut socket, hello("good-token")).await;
+        let _welcome = next_message(&mut socket).await;
+
+        say(
+            &mut socket,
+            json!({"screen": {"screen": {"saverAfter": 5, "saverStyle": "clock", "saverWhenLost": true}}}),
+        )
+        .await;
+
+        let message = next_message(&mut socket).await;
+        let Some(server_message::Kind::Patch(patch)) = message.kind else {
+            panic!("expected a patch, got {message:?}");
+        };
+        assert_eq!(patch.rev, 2);
+
+        let (_, json) = agent.config().expect("reads").expect("has a config");
+        let document: Value = serde_json::from_str(&json).expect("json");
+        assert_eq!(
+            document["profiles"][0]["screen"],
+            json!({"saverAfter": 5, "saverStyle": "clock", "saverWhenLost": true})
+        );
     }
 
     #[tokio::test]

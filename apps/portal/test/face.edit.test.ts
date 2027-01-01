@@ -139,6 +139,15 @@ test("screen care is set on the page's profile, and cleared when all off", async
   assert.equal(setScreenCare(config, "nowhere", { shift: true }), config);
 });
 
+test("screensaver settings are kept, and defaults dropped", async () => {
+  const { setScreenCare } = await import("../src/modules/config/lib/face.edit.lib.ts");
+  let config = deck({ id: "w" });
+  config = setScreenCare(config, "home", { saverAfter: 5, saverStyle: "mark", saverLevel: 0, saverWhenLost: true });
+  assert.deepEqual(config.profiles![0]!.screen, { saverAfter: 5, saverStyle: "mark", saverWhenLost: true });
+  config = setScreenCare(config, "home", { saverAfter: 0, saverWhenLost: false });
+  assert.equal(config.profiles![0]!.screen, undefined);
+});
+
 test("a zone's flows are its own, follow a rename and leave with it", async () => {
   const { MUSIC_ZONES, renameZone, setZones } = await import("../src/modules/config/lib/face.edit.lib.ts");
   const { gestureBlocks, setGestureBlocks } = await import("../src/modules/config/lib/flow.lib.ts");

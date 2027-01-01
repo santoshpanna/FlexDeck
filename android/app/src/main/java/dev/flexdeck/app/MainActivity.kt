@@ -1,13 +1,18 @@
 package dev.flexdeck.app
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -18,13 +23,17 @@ import android.widget.LinearLayout
 import dev.flexdeck.client.Backoff
 import dev.flexdeck.client.DeckReader
 import dev.flexdeck.client.DeckSession
+import dev.flexdeck.client.Saver
+import dev.flexdeck.client.SaverMode
+import dev.flexdeck.client.ScreenCare
 import dev.flexdeck.client.ServerMessage
 
 /**
  * The whole tablet UI: pair once, then render the deck full screen.
  *
- * There is deliberately no navigation, no settings screen and no chrome. This is
- * meant to be a panel screwed to a wall, not an app someone browses.
+ * There is deliberately no navigation and no chrome; the few settings live in
+ * one panel off the status strip. This is meant to be a panel screwed to a
+ * wall, not an app someone browses.
  */
 class MainActivity : Activity(), AgentClient.Listener {
 
@@ -76,6 +85,27 @@ class MainActivity : Activity(), AgentClient.Listener {
      */
     private val dropGrace = Runnable { applyScreenOn(false) }
 
+    private var charging = false
+    private var lastTouch = SystemClock.uptimeMillis()
+    private var lostReady = false
+    private var saver: SaverView? = null
+    private var previewing = false
+    private var swallowing = false
+
+    private val power = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            charging = intent.action == Intent.ACTION_POWER_CONNECTED
+            powerChanged()
+        }
+    }
+
+    private val idleCheck = Runnable { updateSaver() }
+
+    private val lostCheck = Runnable {
+        lostReady = true
+        updateSaver()
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
 
@@ -108,6 +138,13 @@ class MainActivity : Activity(), AgentClient.Listener {
         super.onStart()
         visible = true
 
+        charging = readCharging()
+        registerReceiver(power, IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        })
+        lastTouch = SystemClock.uptimeMillis()
+
         if (deckView != null && !terminal) {
             // A panel brought back to the foreground deserves an immediate
             // attempt, not the tail of a backoff earned while it was away.
@@ -130,6 +167,110 @@ class MainActivity : Activity(), AgentClient.Listener {
         connected = false
         client.close()
         applyScreenOn(false)
+        unregisterReceiver(power)
+        lostReady = false
+        hideSaver()
+    }
+
+    private fun readCharging(): Boolean {
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+        return battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+    }
+
+    private fun care(): ScreenCare = DeckReader.read(session.config)?.screen ?: ScreenCare()
+
+    private fun powerChanged() {
+        if (!connected && deckView != null && !terminal) {
+            if (Saver.keepScreenOn(false, charging, care())) {
+                main.removeCallbacks(dropGrace)
+                applyScreenOn(visible)
+            } else if (screenOn) {
+                main.removeCallbacks(dropGrace)
+                main.postDelayed(dropGrace, DROP_GRACE_MILLIS)
+            }
+        }
+        updateSaver()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            lastTouch = SystemClock.uptimeMillis()
+            if (saver != null) {
+                swallowing = true
+                hideSaver()
+                updateSaver()
+            } else {
+                armIdle()
+            }
+        }
+        if (swallowing) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) swallowing = false
+            return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun armIdle() {
+        main.removeCallbacks(idleCheck)
+        if (!visible || saver != null) return
+        val idle = SystemClock.uptimeMillis() - lastTouch
+        val due = when {
+            connected -> Saver.idleDueIn(idle, care())
+            lostReady -> (LOST_DELAY_MILLIS - idle).coerceAtLeast(0)
+            else -> null
+        } ?: return
+        main.postDelayed(idleCheck, due.coerceAtLeast(1000))
+    }
+
+    private fun updateSaver() {
+        val root = deckRoot
+        if (root == null || !visible) {
+            hideSaver()
+            return
+        }
+        val care = care()
+        val idle = SystemClock.uptimeMillis() - lastTouch
+        val mode = when {
+            previewing -> SaverMode.IDLE
+            connected -> Saver.mode(true, charging, idle, care)
+            lostReady -> if (idle >= LOST_DELAY_MILLIS) Saver.mode(false, charging, idle, care) else SaverMode.OFF
+            saver != null -> SaverMode.IDLE
+            else -> SaverMode.OFF
+        }
+        if (mode == SaverMode.OFF) {
+            hideSaver()
+        } else {
+            showSaver(root, previewStyle ?: care.saverStyle)
+            if (connected) saver?.setStatus("")
+        }
+        applyScreenCare()
+        armIdle()
+    }
+
+    private var previewStyle: String? = null
+
+    private fun showSaver(root: FrameLayout, style: String) {
+        saver?.let { if (it.style == style) return else root.removeView(it) }
+        val view = SaverView(this, style)
+        saver = view
+        root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun hideSaver() {
+        val view = saver ?: return
+        saver = null
+        previewStyle = null
+        previewing = false
+        (view.parent as? ViewGroup)?.removeView(view)
+        applyScreenCare()
+    }
+
+    private fun preview(style: String) {
+        settings?.close()
+        previewing = true
+        previewStyle = style
+        lastTouch = SystemClock.uptimeMillis()
+        updateSaver()
     }
 
     /**
@@ -212,9 +353,11 @@ class MainActivity : Activity(), AgentClient.Listener {
     private fun showPairing(reason: String? = null, back: (() -> Unit)? = null) {
         // The deck is gone from the screen, so drop the references: `onStart`
         // uses `deckView` to decide whether there is anything to connect for.
+        hideSaver()
         deckView = null
         strip = null
-        panel = null
+        settings = null
+        deckRoot = null
 
         val screen = PairingScreen(this, host(), port(), reason, back) { agentHost, agentPort, pin, name, done ->
             client.pair(agentHost, agentPort, pin, name) { result ->
@@ -263,10 +406,14 @@ class MainActivity : Activity(), AgentClient.Listener {
 
     /** Dim the window while the deck's dim window is on; give it back after. */
     private fun applyScreenCare() {
-        val care = DeckReader.read(session.config)?.screen ?: return
+        val care = care()
         val now = java.util.Calendar.getInstance()
         val minute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
-        val wanted = if (care.dimmedAt(minute)) care.dimLevel / 100f else android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        val levels = listOfNotNull(
+            care.dimLevel.takeIf { care.dimmedAt(minute) },
+            care.saverLevel.takeIf { saver != null },
+        )
+        val wanted = levels.minOrNull()?.let { it / 100f } ?: android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         val attributes = window.attributes
         if (attributes.screenBrightness != wanted) {
             attributes.screenBrightness = wanted
@@ -280,7 +427,7 @@ class MainActivity : Activity(), AgentClient.Listener {
         terminal = false
 
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // A frame around the deck, so the connection panel can lie over it.
+        // A frame around the deck, so the settings panel and screensaver can lie over it.
         val root = FrameLayout(this).apply { addView(column) }
         deckRoot = root
 
@@ -335,27 +482,43 @@ class MainActivity : Activity(), AgentClient.Listener {
         // decides when a socket should exist.
     }
 
-    // -- the connection panel ------------------------------------------------
+    // -- the settings panel --------------------------------------------------
 
     private var deckRoot: FrameLayout? = null
-    private var panel: ConnectionPanel? = null
+    private var settings: SettingsPanel? = null
 
     private fun togglePanel() {
-        panel?.let { it.close(); return }
+        settings?.let { it.close(); return }
         val root = deckRoot ?: return
-        val open = ConnectionPanel(this, host(), port(), connected, onSwitch = { switchPc() }, onDisconnect = { disconnect() })
-        open.onClosed = { if (panel === open) panel = null }
-        panel = open
+        val open = SettingsPanel(
+            this,
+            host(),
+            port(),
+            connected,
+            care(),
+            appVersion(),
+            onEdit = { care -> client.sendScreenCare(care) },
+            onPreview = { style -> preview(style) },
+            onSwitch = { switchPc() },
+            onDisconnect = { disconnect() },
+        )
+        open.onClosed = { if (settings === open) settings = null }
+        settings = open
         root.addView(open, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
+
+    private fun appVersion(): String =
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
 
     /** Off the deck and onto the pairing form: no socket, no retries, no wake lock. */
     private fun leaveDeck() {
         main.removeCallbacksAndMessages(null)
         reconnectPending = false
         connected = false
+        lostReady = false
         client.close()
         applyScreenOn(false)
+        hideSaver()
     }
 
     /**
@@ -423,6 +586,8 @@ class MainActivity : Activity(), AgentClient.Listener {
                     screenCare.run()
                     deckView?.setConnected(true)
                     showOnline()
+                    updateSaver()
+                    settings?.bind(care(), connected)
                 }
 
                 is ServerMessage.State -> {
@@ -461,10 +626,18 @@ class MainActivity : Activity(), AgentClient.Listener {
             // A live deck is worth lighting: cancel a grace period a previous
             // drop may have started.
             main.removeCallbacks(dropGrace)
+            main.removeCallbacks(lostCheck)
             applyScreenOn(visible)
 
             deckView?.setConnected(true)
             showOnline()
+
+            if (lostReady) {
+                lostReady = false
+                lastTouch = SystemClock.uptimeMillis()
+            }
+            updateSaver()
+            settings?.bind(care(), true)
         }
     }
 
@@ -499,7 +672,15 @@ class MainActivity : Activity(), AgentClient.Listener {
         connected = false
 
         main.removeCallbacks(dropGrace)
-        main.postDelayed(dropGrace, DROP_GRACE_MILLIS)
+        if (!Saver.keepScreenOn(false, charging, care())) {
+            main.postDelayed(dropGrace, DROP_GRACE_MILLIS)
+        }
+        main.removeCallbacks(idleCheck)
+        if (!lostReady) {
+            main.removeCallbacks(lostCheck)
+            main.postDelayed(lostCheck, LOST_DELAY_MILLIS)
+        }
+        settings?.bind(care(), false)
 
         scheduleReconnect()
     }
@@ -563,7 +744,7 @@ class MainActivity : Activity(), AgentClient.Listener {
         }
 
         reconnectPending = true
-        val delay = backoff.nextDelayMillis()
+        val delay = if (Saver.keepScreenOn(false, charging, care())) backoff.nextDelayMillis(Saver.LOST_RETRY_CEILING_MS) else backoff.nextDelayMillis()
         reconnectAt = SystemClock.uptimeMillis() + delay
 
         main.removeCallbacks(countdown)
@@ -582,6 +763,7 @@ class MainActivity : Activity(), AgentClient.Listener {
             val words = if (seconds > 0) "Reconnecting in ${seconds}s" else "Reconnecting"
             strip?.show(StatusStrip.Light.WAITING, words)
             deckView?.setConnected(false, words)
+            saver?.setStatus("Waiting for ${host()} · $words")
             main.postDelayed(this, 1000)
         }
     }
@@ -619,6 +801,8 @@ class MainActivity : Activity(), AgentClient.Listener {
          * that a tablet whose PC is asleep is not a nightlight.
          */
         const val DROP_GRACE_MILLIS = 30_000L
+
+        const val LOST_DELAY_MILLIS = 8_000L
 
         /** How long a failure from the agent stays on the strip. */
         const val FAULT_MILLIS = 6_000L

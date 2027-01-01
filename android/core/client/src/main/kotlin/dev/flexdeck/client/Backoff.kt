@@ -33,11 +33,12 @@ class Backoff(
     private var attempt = 0
 
     /** The ceiling this attempt is capped at, before jitter. */
-    fun capMillis(): Long {
+    fun capMillis(ceilingMillis: Long = maxMillis): Long {
+        val ceiling = min(maxMillis, ceilingMillis)
         val growth = initialMillis.toDouble() * factor.pow(attempt.toDouble())
         // `toLong` on a huge double saturates, so the min() is what actually
         // bounds it — the cast cannot overflow into a negative.
-        return min(maxMillis, if (growth.isFinite()) growth.toLong() else maxMillis)
+        return min(ceiling, if (growth.isFinite()) growth.toLong() else ceiling)
     }
 
     /**
@@ -47,8 +48,8 @@ class Backoff(
      * matters — it is what stops a synchronised herd — and the upper half keeps
      * most of it while making a zero-millisecond retry impossible.
      */
-    fun nextDelayMillis(): Long {
-        val cap = capMillis()
+    fun nextDelayMillis(ceilingMillis: Long = maxMillis): Long {
+        val cap = capMillis(ceilingMillis)
         attempt += 1
 
         val floor = cap / 2
