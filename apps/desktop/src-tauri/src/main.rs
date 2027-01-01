@@ -321,10 +321,11 @@ fn options() -> Result<Options, String> {
     let mut options = Options::default();
     if DEV_BUILD {
         options.port = Some(DEV_PORT);
-    } else if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(PathBuf::from))
-    {
+    } else if let Some(dir) = data_root(
+        cfg!(windows),
+        std::env::current_exe().ok(),
+        std::env::home_dir(),
+    ) {
         options.data_dir = dir.join(&options.data_dir);
     }
     let mut args = std::env::args().skip(1);
@@ -353,6 +354,14 @@ fn options() -> Result<Options, String> {
     }
 
     Ok(options)
+}
+
+fn data_root(windows: bool, exe: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    if windows {
+        exe?.parent().map(PathBuf::from)
+    } else {
+        home
+    }
 }
 
 /// Turn a listener failure into something worth showing a person.
@@ -477,3 +486,30 @@ fn show_error(message: &str) {
 
 #[cfg(not(all(windows, not(debug_assertions))))]
 fn show_error(_message: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_data_lives_in_the_home_folder_not_beside_the_binary() {
+        let root = data_root(
+            false,
+            Some(PathBuf::from("/usr/bin/flexdeck-desktop")),
+            Some(PathBuf::from("/home/deck")),
+        );
+
+        assert_eq!(root, Some(PathBuf::from("/home/deck")));
+    }
+
+    #[test]
+    fn windows_data_stays_beside_the_installed_app() {
+        let root = data_root(
+            true,
+            Some(PathBuf::from("/apps/flexdeck/flexdeck-desktop.exe")),
+            Some(PathBuf::from("/home/deck")),
+        );
+
+        assert_eq!(root, Some(PathBuf::from("/apps/flexdeck")));
+    }
+}
