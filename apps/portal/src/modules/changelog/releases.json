@@ -1,5 +1,15 @@
 {
-  "next": [],
+  "next": [
+    {
+      "name": "Fixed",
+      "items": [
+        {
+          "area": "DESKTOP",
+          "text": "Flexdeck starts on Linux again; it now keeps its data and logs in your home folder instead of crashing beside the installed app."
+        }
+      ]
+    }
+  ],
   "releases": [
     {
       "version": "v0.1.0-rc.14",

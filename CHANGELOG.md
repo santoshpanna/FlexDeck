@@ -2,6 +2,12 @@
 
 Generated from commit history by `pnpm changelog`. Do not edit by hand.
 
+## Next
+
+### Fixed
+
+- **desktop** Flexdeck starts on Linux again; it now keeps its data and logs in your home folder instead of crashing beside the installed app.
+
 ## v0.1.0-rc.14 — 2026-10-29
 
 **Start flexdeck with Windows again**
