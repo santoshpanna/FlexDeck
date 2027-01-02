@@ -2,6 +2,15 @@
 
 Generated from commit history by `pnpm changelog`. Do not edit by hand.
 
+## v0.1.0-rc.16 — 2027-01-02
+
+**Start installed plugins wherever flexdeck is launched from**
+
+### Fixed
+
+- **desktop** Installed plugins start again when flexdeck is opened from another folder, such as at sign-in.
+- **desktop** A plugin that can't start now says why in its log, with a clearer message when its files can't be read.
+
 ## v0.1.0-rc.15 — 2027-01-02
 
 **Start flexdeck on Linux again**

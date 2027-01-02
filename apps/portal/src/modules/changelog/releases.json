@@ -2,6 +2,31 @@
   "next": [],
   "releases": [
     {
+      "version": "v0.1.0-rc.16",
+      "platforms": [
+        "desktop"
+      ],
+      "hash": "570040a8c88c4da74077adeb2130dd54c0c25848",
+      "date": "2027-01-02",
+      "title": "Start installed plugins wherever flexdeck is launched from",
+      "blurb": "",
+      "groups": [
+        {
+          "name": "Fixed",
+          "items": [
+            {
+              "area": "DESKTOP",
+              "text": "Installed plugins start again when flexdeck is opened from another folder, such as at sign-in."
+            },
+            {
+              "area": "DESKTOP",
+              "text": "A plugin that can't start now says why in its log, with a clearer message when its files can't be read."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "v0.1.0-rc.15",
       "platforms": [
         "desktop"
