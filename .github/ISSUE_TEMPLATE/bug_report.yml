@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in flexdeck does not work as it should
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - Desktop app
+        - Android app
+        - Web editor
+        - A plugin
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: Include the exact error message if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Press …
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop version and operating system
+      placeholder: v0.1.0-rc.15 on Windows 11
+    validations:
+      required: true
+  - type: input
+    id: tablet
+    attributes:
+      label: Android app version and tablet
+      description: Leave empty if no tablet is involved.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: For a plugin, open Plugins, pick the plugin and press Log. Remove anything private first.
+      render: text
