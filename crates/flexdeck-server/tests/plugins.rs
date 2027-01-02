@@ -86,6 +86,10 @@ fn main() {
             restart_loads_enabled,
         ),
         (
+            "a plugin recorded under another folder loads from the current one",
+            stale_path_loads_from_root,
+        ),
+        (
             "a linked plugin reloads when its files change",
             dev_link_hot_reloads,
         ),
@@ -582,6 +586,64 @@ fn restart_loads_enabled() {
     assert!(!world.registry.lock().unwrap().contains("fixture"));
     let error = manager.failure("fixture").expect("the failure is recorded");
     assert!(error.contains("ABI"), "{error}");
+    assert!(
+        manager
+            .log("fixture")
+            .contains(&format!("[error] did not start: {error}")),
+        "the log says why"
+    );
+
+    std::fs::remove_dir_all(&path).unwrap();
+    let manager = world.restart();
+    manager.load_all();
+    let error = manager.failure("fixture").expect("the failure is recorded");
+    assert!(
+        error.starts_with("could not read or write the plugin's files"),
+        "{error}"
+    );
+    assert_eq!(
+        manager.log("fixture"),
+        vec![format!("[error] did not start: {error}")]
+    );
+}
+
+fn stale_path_loads_from_root() {
+    let world = world();
+    world
+        .manager
+        .install(&fixture("1.0.0", ""), None, &consent(), Source::File)
+        .expect("installs");
+    let path = world.manager.installed()[0].path.clone();
+    let mut records = world.manager.installed();
+    records[0].path = Path::new(".flexdeck/plugins/fixture").join(path.file_name().unwrap());
+    world
+        .store
+        .lock()
+        .unwrap()
+        .set_meta(
+            flexdeck_server::plugins::INSTALLED_KEY,
+            &serde_json::to_string(&records).unwrap(),
+        )
+        .unwrap();
+
+    let manager = world.restart();
+    manager.load_all();
+    assert_eq!(manager.failure("fixture"), None);
+    greet(&world).expect("it runs");
+    assert_eq!(manager.installed()[0].path, path);
+    assert!(manager
+        .log("fixture")
+        .contains(&"[info] started 1.0.0".to_string()));
+
+    manager
+        .install(
+            &fixture("1.1.0", "FIXTURE_VERSION=1.1.0"),
+            None,
+            &consent(),
+            Source::File,
+        )
+        .expect("updates");
+    assert!(!path.exists(), "the old build is removed");
 }
 
 fn dev_link_hot_reloads() {

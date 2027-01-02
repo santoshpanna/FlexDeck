@@ -82,7 +82,7 @@ pub enum PluginsError {
     #[error(transparent)]
     Host(#[from] flexdeck_plugin_host::HostError),
 
-    #[error("could not write the plugin to disk: {0}")]
+    #[error("could not read or write the plugin's files: {0}")]
     Io(#[from] std::io::Error),
 
     #[error(transparent)]
@@ -285,12 +285,21 @@ impl PluginManager {
     /// Every installed plugin, as remembered.
     pub fn installed(&self) -> Vec<Installed> {
         let store = lock(&self.store);
-        store
+        let mut records: Vec<Installed> = store
             .meta(INSTALLED_KEY)
             .ok()
             .flatten()
             .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for record in &mut records {
+            if matches!(record.source, Source::Dev { .. }) {
+                continue;
+            }
+            if let Some(build) = record.path.file_name() {
+                record.path = self.root.join(&record.id).join(build);
+            }
+        }
+        records
     }
 
     fn save(&self, records: &[Installed]) -> Result<(), PluginsError> {
@@ -492,6 +501,13 @@ impl PluginManager {
     /// Start `record` and register it, replacing whatever ran under its id.
     fn start(&self, record: &Installed) -> Result<(), PluginsError> {
         let result = self.start_inner(record);
+        self.record_log(
+            &record.id,
+            match &result {
+                Ok(()) => format!("[info] started {}", record.version),
+                Err(error) => format!("[error] did not start: {error}"),
+            },
+        );
         let mut failures = lock(&self.failures);
         match &result {
             Ok(()) => {
